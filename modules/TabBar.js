@@ -17,7 +17,9 @@ try {
     logError(e, 'TabbedTiling: Failed to get extension path');
 }
 
-const log = msg => console.log(`[TabbedTiling.TabBar] ${msg}`);
+// Set DEBUG = true to restore per-event diagnostics (quiet by default).
+const DEBUG = false;
+const log = msg => { if (DEBUG) console.log(`[TabbedTiling.TabBar] ${msg}`); };
 
 export const TabBar = GObject.registerClass({
     GTypeName: 'TabbedTiling_TabBar',
@@ -37,7 +39,8 @@ export const TabBar = GObject.registerClass({
         });
 
         this._destroyed = false;
-        this.set_height(tabBarConfig.height || 32);
+        const configuredHeight = Number(tabBarConfig?.height);
+        this.set_height((Number.isFinite(configuredHeight) && configuredHeight > 0) ? configuredHeight : 32);
         this.style = `background-color: ${tabBarConfig.backgroundColor};`;
         this._config = tabBarConfig;
         this._tabs = new Map();
@@ -325,18 +328,26 @@ export const TabBar = GObject.registerClass({
             const children = this._tabContainer.get_children();
             if (children.length === 0) return;
 
-            const availableWidth = this.get_width();
-            if (availableWidth <= 0) return;
-            const maxWidth = this._config.maxWidth ?? 250;
+            const availableWidth = Number(this.get_width());
+            // NaN <= 0 is false, so check finiteness explicitly: a NaN width
+            // here propagates NaN into every set_width() and poisons the
+            // compositor's layout pass.
+            if (!Number.isFinite(availableWidth) || availableWidth <= 0) return;
+
+            const maxWidth = Number(this._config?.maxWidth ?? 250);
+            const cap = (Number.isFinite(maxWidth) && maxWidth > 0) ? maxWidth : 250;
 
             const widestPreferred = children.reduce((max, c) => {
-                return Math.max(max, c.get_preferred_width(-1)[1]);
+                const natural = Number(c.get_preferred_width(-1)[1]);
+                return Number.isFinite(natural) ? Math.max(max, natural) : max;
             }, 0);
 
-            const idealWidth = Math.min(widestPreferred, maxWidth);
+            const idealWidth = Math.min(widestPreferred, cap);
+            if (!Number.isFinite(idealWidth) || idealWidth <= 0) return;
 
             if (idealWidth * children.length > availableWidth) {
                 const newWidth = Math.floor(availableWidth / children.length);
+                if (!Number.isFinite(newWidth) || newWidth <= 0) return;
                 children.forEach(c => c.set_width(newWidth));
             } else {
                 children.forEach(c => c.set_width(idealWidth));

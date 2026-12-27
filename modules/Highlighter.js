@@ -64,8 +64,18 @@ export class Highlighter {
             const monitor = Main.layoutManager.monitors[rect.monitorIndex];
             if (!monitor) return;
 
-            this._hoverHighlight.set_position(monitor.x + rect.x, monitor.y + rect.y);
-            this._hoverHighlight.set_size(rect.width, rect.height);
+            // Never place an actor with non-finite or negative geometry.
+            const px = Number(monitor.x) + Number(rect.x);
+            const py = Number(monitor.y) + Number(rect.y);
+            const w = Number(rect.width);
+            const h = Number(rect.height);
+            if (![px, py, w, h].every(v => Number.isFinite(v)) || w <= 0 || h <= 0) {
+                this.hideHoverHighlight();
+                return;
+            }
+
+            this._hoverHighlight.set_position(px, py);
+            this._hoverHighlight.set_size(w, h);
             this._hoverHighlight.show();
         } catch (e) {
             logError(e, 'TabbedTiling: Error in Highlighter.showHoverHighlight');
@@ -113,11 +123,18 @@ export class Highlighter {
                 if (!monitor) return;
 
                 // Persistent previews use reduced opacity; non-persistent use full opacity
+                const px = Number(monitor.x) + Number(zone.x);
+                const py = Number(monitor.y) + Number(zone.y);
+                const w = Number(zone.width);
+                const h = Number(zone.height);
+                if (![px, py, w, h].every(v => Number.isFinite(v)) || w <= 0 || h <= 0)
+                    return;
+
                 const actor = persistent
                     ? this._createPersistentHighlightActor('zone-highlight')
                     : this._createHighlightActor('zone-highlight');
-                actor.set_position(monitor.x + zone.x, monitor.y + zone.y);
-                actor.set_size(zone.width, zone.height);
+                actor.set_position(px, py);
+                actor.set_size(w, h);
                 actor.show();
                 this._previewHighlights.push(actor);
             });

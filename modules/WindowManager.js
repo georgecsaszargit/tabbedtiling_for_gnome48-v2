@@ -9,7 +9,10 @@ import Clutter from 'gi://Clutter';
 
 import { Zone } from './Zone.js';
 
-const log = (msg) => console.log(`[TabbedTiling.WindowManager] ${msg}`);
+// Set DEBUG = true to restore per-event diagnostics. Off by default:
+// per-event logging was flooding the journal with hundreds of lines a day.
+const DEBUG = false;
+const log = (msg) => { if (DEBUG) console.log(`[TabbedTiling.WindowManager] ${msg}`); };
 
 export class WindowManager {
     constructor(configManager, highlighter, profileManager = null) {
@@ -358,6 +361,12 @@ export class WindowManager {
             return;
         }
 
+        // Never track an already-destroyed window: its actor will be disposed
+        // right away, leaving dangling signal connections behind.
+        if (!this._isWindowValid(window)) {
+            return;
+        }
+
         const title = (() => { try { return window.get_title(); } catch(e) { return '<unknown>'; } })();
         const wmClass = (() => { try { return window.get_wm_class(); } catch(e) { return '<unknown>'; } })();
         log(`_trackWindowState: Tracking window "${title}" (wmClass=${wmClass})`);
@@ -415,24 +424,45 @@ export class WindowManager {
 
         // Fix 1: Store {obj, id} pairs so each signal is disconnected from its correct source
         const signals = [
-            { obj: actor, id: actor.connect('notify::allocation', onAllocationChanged) },
+            { obj: actor, id: actor.connect('notify::allocation', onAllocationChanged), onActor: true },
             { obj: window, id: window.connect('unmanaged', () => {
                 log(`_trackWindowState: 'unmanaged' signal fired for window "${title}"`);
                 return this._onWindowUnmanaged(window);
-            }) }
+            }), onActor: false }
         ];
         this._windowStateSignals.set(window, signals);
         log(`_trackWindowState: Connected 'unmanaged' signal for window "${title}" (signal id=${signals[1].id})`);
     }
 
-    // Fix 1: Disconnect each signal from its correct source object
+    // Fix 1: Disconnect each signal from its correct source object.
+    // IMPORTANT: a MetaWindowActorX11 is disposed by the compositor shortly after
+    // the window goes away. Merely *touching* a disposed GObject makes GJS emit
+    // "has been already disposed" and "has no handler with id" warnings, and
+    // try/catch cannot suppress those. So before disconnecting anything, check
+    // whether the actor still exists; if it is gone, its signal handlers died
+    // with it and disconnecting is unnecessary — skip it instead of touching it.
     _untrackWindowState(window) {
         const signals = this._windowStateSignals.get(window);
-        if (signals) {
-            signals.forEach(sig => {
-                try { sig.obj.disconnect(sig.id); } catch (e) { /* ignore */ }
-            });
-            this._windowStateSignals.delete(window);
+        if (!signals) return;
+        this._windowStateSignals.delete(window);
+        this._disconnectSignals(signals, window);
+    }
+
+    // Shared, dispose-safe disconnect routine.
+    _disconnectSignals(signals, window) {
+        // Is the compositor actor still alive? Touching only the *window* is safe
+        // even when the window is unmanaged; touching a disposed *actor* is not.
+        let actorAlive = false;
+        try {
+            actorAlive = !!(window && window.get_compositor_private());
+        } catch (e) {
+            actorAlive = false;
+        }
+
+        for (const sig of signals) {
+            // Skip actor-side handlers once the actor is disposed (no-op anyway).
+            if (sig.onActor && !actorAlive) continue;
+            try { sig.obj.disconnect(sig.id); } catch (e) { /* ignore */ }
         }
     }
 
@@ -479,9 +509,7 @@ export class WindowManager {
     // Fix 1: Disconnect all tracked window state signals from correct source objects
     _disconnectWindowStateSignals() {
         this._windowStateSignals.forEach((signals, window) => {
-            signals.forEach(sig => {
-                try { sig.obj.disconnect(sig.id); } catch (e) { /* ignore */ }
-            });
+            this._disconnectSignals(signals, window);
         });
         this._windowStateSignals.clear();
     }

@@ -6,7 +6,9 @@ import Clutter from 'gi://Clutter';
 
 import { TabBar } from './TabBar.js';
 
-const log = msg => console.log(`[TabbedTiling.Zone] ${msg}`);
+// Set DEBUG = true to restore per-event diagnostics (quiet by default).
+const DEBUG = false;
+const log = msg => { if (DEBUG) console.log(`[TabbedTiling.Zone] ${msg}`); };
 
 // Fix 1 & 2: Module-level whitelist of safe config properties that may be
 // copied from zoneData JSON into a Zone instance.  EXCLUDES internal state
@@ -30,6 +32,17 @@ export class Zone {
             if (key in zoneData) {
                 this[key] = zoneData[key];
             }
+        }
+
+        // Sanitize geometry: prefs sliders/JSON can deliver strings or NaN.
+        // Non-finite coordinates leak straight into Clutter allocations and
+        // were the direct cause of a compositor layout lock-up.
+        for (const key of ['x', 'y', 'width', 'height']) {
+            const v = Number(this[key]);
+            this[key] = Number.isFinite(v) ? v : 0;
+        }
+        if (!Number.isInteger(this.monitorIndex)) {
+            this.monitorIndex = 0;
         }
 
         // Set parentZone AFTER property copy to prevent it from being overwritten
@@ -200,12 +213,31 @@ export class Zone {
         };
     }
 
+    // A finite, positive tab-bar height. St actors report 0/NaN until they have
+    // been allocated at least once, so never feed the raw .height to layout.
+    _tabBarHeight() {
+        const h = Number(this._tabBar?.height);
+        if (Number.isFinite(h) && h > 0)
+            return h;
+        const cfg = Number(this._tabBar?._config?.height);
+        return (Number.isFinite(cfg) && cfg > 0) ? cfg : 32;
+    }
+
     _updateTabBarPosition() {
-        if (!this.rect) return;
-        const tabBarHeight = this._tabBar.height;
+        const rect = this.rect;
+        if (!rect) return;
         const { top, right, left } = this._getGaps();
-        this._tabBar.set_position(this.rect.x + left, this.rect.y + top);
-        this._tabBar.set_size(this.rect.width - (left + right), tabBarHeight);
+        const px = Number(rect.x) + left;
+        const py = Number(rect.y) + top;
+        const width = Number(rect.width) - (left + right);
+        // Guard: passing NaN or negative sizes into a Clutter allocation can
+        // corrupt the whole stage layout (compositor-wide input freeze).
+        if (!Number.isFinite(px) || !Number.isFinite(py) ||
+            !Number.isFinite(width) || width <= 0) {
+            return;
+        }
+        this._tabBar.set_position(px, py);
+        this._tabBar.set_size(width, this._tabBarHeight());
     }
 
     _ensureUntiled(window) {
@@ -323,12 +355,21 @@ export class Zone {
             // Ensure not maximized/tiled before attempting to move.
             this._ensureUntiled(window);
 
-            const tabBarHeight = this._tabBar.height;
+            const tabBarHeight = this._tabBarHeight();
             const { top, right, bottom, left } = this._getGaps();
             const newX = this.rect.x + left;
             const newY = this.rect.y + top + tabBarHeight; // window below tab bar
             let newWidth = this.rect.width - (left + right);
             let newHeight = this.rect.height - (top + bottom) - tabBarHeight;
+
+            // Never hand non-finite or negative geometry to the window manager.
+            if (![newX, newY, newWidth, newHeight].every(v => Number.isFinite(v)) ||
+                newWidth <= 0 || newHeight <= 0) {
+                log(`snapWindow: zone "${this.name}" has invalid geometry ` +
+                    `[${newX}, ${newY}, ${newWidth}x${newHeight}] - skipping move`);
+                this._updateVisibility();
+                return;
+            }
 
             // Respect client resize increments when applicable (e.g., terminals).
             // This prevents Mutter from ignoring our move/resize when sizes are invalid.
