@@ -39,8 +39,7 @@ export const TabBar = GObject.registerClass({
         });
 
         this._destroyed = false;
-        const configuredHeight = Number(tabBarConfig?.height);
-        this.set_height((Number.isFinite(configuredHeight) && configuredHeight > 0) ? configuredHeight : 32);
+        this.set_height(tabBarConfig.height || 32);
         this.style = `background-color: ${tabBarConfig.backgroundColor};`;
         this._config = tabBarConfig;
         this._tabs = new Map();
@@ -328,26 +327,26 @@ export const TabBar = GObject.registerClass({
             const children = this._tabContainer.get_children();
             if (children.length === 0) return;
 
-            const availableWidth = Number(this.get_width());
-            // NaN <= 0 is false, so check finiteness explicitly: a NaN width
-            // here propagates NaN into every set_width() and poisons the
-            // compositor's layout pass.
+            const availableWidth = this.get_width();
+            // NaN <= 0 is false, so finiteness must be checked explicitly:
+            // a NaN width here propagates NaN into every set_width() and
+            // poisons the compositor's layout pass.
             if (!Number.isFinite(availableWidth) || availableWidth <= 0) return;
-
-            const maxWidth = Number(this._config?.maxWidth ?? 250);
-            const cap = (Number.isFinite(maxWidth) && maxWidth > 0) ? maxWidth : 250;
+            const maxWidth = this._config.maxWidth ?? 250;
 
             const widestPreferred = children.reduce((max, c) => {
-                const natural = Number(c.get_preferred_width(-1)[1]);
-                return Number.isFinite(natural) ? Math.max(max, natural) : max;
+                const natural = c.get_preferred_width(-1)[1];
+                // Skip unmeasured/non-finite children instead of letting a
+                // single NaN poison Math.max (this produced INT_MIN sizes).
+                if (!Number.isFinite(natural)) return max;
+                return Math.max(max, natural);
             }, 0);
 
-            const idealWidth = Math.min(widestPreferred, cap);
-            if (!Number.isFinite(idealWidth) || idealWidth <= 0) return;
+            const idealWidth = Math.min(widestPreferred, maxWidth);
+            if (!Number.isFinite(idealWidth)) return;
 
             if (idealWidth * children.length > availableWidth) {
                 const newWidth = Math.floor(availableWidth / children.length);
-                if (!Number.isFinite(newWidth) || newWidth <= 0) return;
                 children.forEach(c => c.set_width(newWidth));
             } else {
                 children.forEach(c => c.set_width(idealWidth));

@@ -34,14 +34,16 @@ export class Zone {
             }
         }
 
-        // Sanitize geometry: prefs sliders/JSON can deliver strings or NaN.
-        // Non-finite coordinates leak straight into Clutter allocations and
-        // were the direct cause of a compositor layout lock-up.
+        // Sanitize geometry: never replace missing properties, but coerce
+        // present ones to finite numbers (prefs sliders/JSON can deliver
+        // strings or NaN, which would poison Clutter allocations).
         for (const key of ['x', 'y', 'width', 'height']) {
-            const v = Number(this[key]);
-            this[key] = Number.isFinite(v) ? v : 0;
+            if (key in this) {
+                const v = Number(this[key]);
+                this[key] = Number.isFinite(v) ? v : 0;
+            }
         }
-        if (!Number.isInteger(this.monitorIndex)) {
+        if ('monitorIndex' in this && !Number.isInteger(this.monitorIndex)) {
             this.monitorIndex = 0;
         }
 
@@ -213,31 +215,22 @@ export class Zone {
         };
     }
 
-    // A finite, positive tab-bar height. St actors report 0/NaN until they have
-    // been allocated at least once, so never feed the raw .height to layout.
-    _tabBarHeight() {
-        const h = Number(this._tabBar?.height);
-        if (Number.isFinite(h) && h > 0)
-            return h;
-        const cfg = Number(this._tabBar?._config?.height);
-        return (Number.isFinite(cfg) && cfg > 0) ? cfg : 32;
-    }
-
     _updateTabBarPosition() {
-        const rect = this.rect;
-        if (!rect) return;
+        if (!this.rect) return;
+        const tabBarHeight = this._tabBar.height;
         const { top, right, left } = this._getGaps();
-        const px = Number(rect.x) + left;
-        const py = Number(rect.y) + top;
-        const width = Number(rect.width) - (left + right);
-        // Guard: passing NaN or negative sizes into a Clutter allocation can
-        // corrupt the whole stage layout (compositor-wide input freeze).
-        if (!Number.isFinite(px) || !Number.isFinite(py) ||
-            !Number.isFinite(width) || width <= 0) {
+        const px = this.rect.x + left;
+        const py = this.rect.y + top;
+        const w = this.rect.width - (left + right);
+        // Guard only against non-finite values (NaN would poison the whole
+        // stage layout). Finite values must pass through exactly as before —
+        // the bar legitimately reports height 0 before its first allocation
+        // and self-corrects afterwards.
+        if (![px, py, w, tabBarHeight].every(v => Number.isFinite(v))) {
             return;
         }
         this._tabBar.set_position(px, py);
-        this._tabBar.set_size(width, this._tabBarHeight());
+        this._tabBar.set_size(w, tabBarHeight);
     }
 
     _ensureUntiled(window) {
@@ -355,16 +348,17 @@ export class Zone {
             // Ensure not maximized/tiled before attempting to move.
             this._ensureUntiled(window);
 
-            const tabBarHeight = this._tabBarHeight();
+            const tabBarHeight = this._tabBar.height;
             const { top, right, bottom, left } = this._getGaps();
             const newX = this.rect.x + left;
             const newY = this.rect.y + top + tabBarHeight; // window below tab bar
             let newWidth = this.rect.width - (left + right);
             let newHeight = this.rect.height - (top + bottom) - tabBarHeight;
 
-            // Never hand non-finite or negative geometry to the window manager.
+            // Guard only against non-finite or negative geometry (the freeze
+            // case). Finite values pass through exactly as before.
             if (![newX, newY, newWidth, newHeight].every(v => Number.isFinite(v)) ||
-                newWidth <= 0 || newHeight <= 0) {
+                newWidth < 0 || newHeight < 0) {
                 log(`snapWindow: zone "${this.name}" has invalid geometry ` +
                     `[${newX}, ${newY}, ${newWidth}x${newHeight}] - skipping move`);
                 this._updateVisibility();

@@ -445,11 +445,11 @@ export class WindowManager {
         const signals = this._windowStateSignals.get(window);
         if (!signals) return;
         this._windowStateSignals.delete(window);
-        this._disconnectSignals(signals, window);
+        this._disconnectTrackedSignals(signals, window);
     }
 
-    // Shared, dispose-safe disconnect routine.
-    _disconnectSignals(signals, window) {
+    // Shared, dispose-safe disconnect routine for per-window signal pairs.
+    _disconnectTrackedSignals(signals, window) {
         // Is the compositor actor still alive? Touching only the *window* is safe
         // even when the window is unmanaged; touching a disposed *actor* is not.
         let actorAlive = false;
@@ -509,7 +509,7 @@ export class WindowManager {
     // Fix 1: Disconnect all tracked window state signals from correct source objects
     _disconnectWindowStateSignals() {
         this._windowStateSignals.forEach((signals, window) => {
-            this._disconnectSignals(signals, window);
+            this._disconnectTrackedSignals(signals, window);
         });
         this._windowStateSignals.clear();
     }

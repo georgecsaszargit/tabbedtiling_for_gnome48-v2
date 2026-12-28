@@ -69,7 +69,7 @@ export class Highlighter {
             const py = Number(monitor.y) + Number(rect.y);
             const w = Number(rect.width);
             const h = Number(rect.height);
-            if (![px, py, w, h].every(v => Number.isFinite(v)) || w <= 0 || h <= 0) {
+            if (![px, py, w, h].every(v => Number.isFinite(v)) || w < 0 || h < 0) {
                 this.hideHoverHighlight();
                 return;
             }
@@ -127,7 +127,7 @@ export class Highlighter {
                 const py = Number(monitor.y) + Number(zone.y);
                 const w = Number(zone.width);
                 const h = Number(zone.height);
-                if (![px, py, w, h].every(v => Number.isFinite(v)) || w <= 0 || h <= 0)
+                if (![px, py, w, h].every(v => Number.isFinite(v)) || w < 0 || h < 0)
                     return;
 
                 const actor = persistent
